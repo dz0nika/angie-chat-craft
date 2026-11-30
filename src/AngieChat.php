@@ -525,41 +525,25 @@ class AngieChat extends Plugin
             return;
         }
 
-        // Craft Commerce 4/5: EVENT_AFTER_ORDER_AUTHORIZED fires when payment is authorised.
-        // Fall back to EVENT_AFTER_COMPLETE_ORDER for older versions.
-        $events = ['EVENT_AFTER_ORDER_AUTHORIZED', 'EVENT_AFTER_COMPLETE_ORDER'];
+        // Every completed order. EVENT_AFTER_ORDER_AUTHORIZED, used before
+        // 1.2.2, skips most orders: gateways that capture at once never
+        // authorize, and unpaid (invoice) orders neither.
+        Event::on($orderClass, $orderClass::EVENT_AFTER_COMPLETE_ORDER, function (Event $event) {
+            /** @var \craft\commerce\elements\Order $order */
+            $order = $event->sender;
 
-        foreach ($events as $eventConst) {
-            if (! defined("{$orderClass}::{$eventConst}")) {
-                continue;
+            try {
+                Craft::$app->getQueue()->push(new OrderPlacedJob([
+                    'orderId'     => (int) $order->id,
+                    'orderNumber' => $order->number,
+                ]));
+            } catch (\Exception $e) {
+                Craft::warning(
+                    'Angie Chat: Failed to queue OrderPlacedJob: ' . $e->getMessage(),
+                    __METHOD__
+                );
             }
-
-            Event::on(
-                $orderClass,
-                constant("{$orderClass}::{$eventConst}"),
-                function (Event $event) {
-                    /** @var \craft\commerce\elements\Order $order */
-                    $order = $event->sender;
-
-                    try {
-                        $number = method_exists($order, 'getNumber') ? $order->getNumber() : ($order->number ?? null);
-
-                        Craft::$app->getQueue()->push(new OrderPlacedJob([
-                            'orderId'     => (int) $order->id,
-                            'orderNumber' => $number,
-                        ]));
-                    } catch (\Exception $e) {
-                        Craft::warning(
-                            'Angie Chat: Failed to queue OrderPlacedJob: ' . $e->getMessage(),
-                            __METHOD__
-                        );
-                    }
-                }
-            );
-
-            // Only register one event constant (prefer the more specific one)
-            break;
-        }
+        });
     }
 
     private function registerCpRoutes(): void
