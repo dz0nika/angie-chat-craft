@@ -3,6 +3,7 @@
 namespace Dz0nika\AngieChatCraft\jobs;
 
 use Craft;
+use craft\commerce\elements\Order;
 use craft\queue\BaseJob;
 use Dz0nika\AngieChatCraft\AngieChat;
 
@@ -37,7 +38,7 @@ class OrderPlacedJob extends BaseJob
             $apiService->orderPlaced([
                 'cart_id'  => (string) $this->orderId,
                 'order_id' => $this->orderNumber,
-            ]);
+            ] + $this->lines());
 
             Craft::info("Angie Chat: Order #{$this->orderId} marked as recovered", __METHOD__);
         } catch (\Exception $e) {
@@ -48,6 +49,28 @@ class OrderPlacedJob extends BaseJob
                 __METHOD__
             );
         }
+    }
+
+    /**
+     * What was bought: no names, addresses or emails, only products. Lets the
+     * backend tell which items added in the chat ended up in the order.
+     */
+    private function lines(): array
+    {
+        $order = Order::find()->id($this->orderId)->status(null)->one();
+        if (! $order) {
+            return [];
+        }
+
+        return [
+            'currency' => (string) ($order->currency ?: $order->paymentCurrency),
+            'items' => array_slice(array_map(fn ($item) => [
+                'purchasable_id' => (int) $item->purchasableId,
+                'title' => mb_substr((string) $item->getDescription(), 0, 255),
+                'qty' => (int) $item->qty,
+                'price' => round((float) $item->getSalePrice(), 2),
+            ], array_values(array_filter($order->getLineItems(), fn ($item) => $item->purchasableId !== null))), 0, 100),
+        ];
     }
 
     protected function defaultDescription(): ?string

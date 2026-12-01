@@ -75,6 +75,11 @@ class CartSnapshotService extends Component
                 'item_count' => array_sum(array_column($items, 'qty')),
                 'subtotal' => round((float) $order->getItemSubtotal(), 2),
                 'discount' => round(abs((float) $order->getTotalDiscount()), 2),
+                // What sale prices save, apart from order discounts.
+                'sale_savings' => round(array_sum(array_map(
+                    fn (array $i) => max(0, $i['price'] - $i['sale_price']) * $i['qty'],
+                    $items
+                )), 2),
                 'total' => round((float) $order->getTotalPrice(), 2),
                 'cart_url' => $number !== '' ? self::cartLoadUrl($number) : null,
                 'items' => $items,

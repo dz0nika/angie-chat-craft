@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-01
+
+### Added
+- **Shipping answers.** The checkout's countries and shipping methods are sent to Angie. Only prices that are the same for every order are included; anything that depends on weight, quantity or a carrier is left to checkout.
+- **Categories and variant options.** Product categories, and the size, colour and other short fields of each variant, are sent as data, so "black, size 8, for women" is matched exactly.
+- **Order lines.** A completed order is reported with its products, quantities and prices (no customer data), so Shoppable Chat counts what was really bought.
+- **Store status.** Every six hours, through the Craft queue, the plugin reports that the store runs and how its queue is doing.
+- **Sales with their dates.** Sales for every shopper that run now, or ended in the last two weeks, are sent with their start and end, so "until when is the sale?" gets the real answer. Planned sales and prices for customer groups are never sent.
+- **Size guides.** Pictures of size guides (a product's own, or one on a related entry or category) are sent to Angie Chat, read there, and used after someone confirms the numbers in the portal.
+- **Sale savings** in the cart the assistant sees.
+
+### Changed
+- Fields that only hold layout or style settings can be left out of the sync from the Angie Chat side.
+
+### Upgrade
+- After updating, run **Force Sync All Data** (plugin settings, Sync All Content) once.
+
 ## [1.2.2] - 2026-11-30
 
 ### Fixed

@@ -8,8 +8,13 @@ use craft\base\Component;
 use craft\base\Element;
 use craft\base\NestedElementInterface;
 use craft\commerce\elements\Product;
+use craft\commerce\elements\Variant;
 use craft\elements\Asset;
+use craft\elements\Category;
 use craft\elements\Entry;
+use craft\elements\Tag;
+use craft\fields\data\SingleOptionFieldData;
+use Dz0nika\AngieChatCraft\jobs\HeartbeatJob;
 use craft\fields\Matrix;
 use craft\fields\Assets as AssetsField;
 use craft\fields\PlainText;
@@ -17,6 +22,7 @@ use craft\fields\Entries as EntriesField;
 use craft\elements\db\ElementQueryInterface;
 use craft\elements\ElementCollection;
 use craft\helpers\MoneyHelper;
+use craft\helpers\UrlHelper;
 use Money\Money;
 
 /**
@@ -85,6 +91,8 @@ class PayloadBuilder extends Component
             'type' => $product->getType()->handle,
             // For the "add to cart" button on the chat's product cards.
             'variants' => $this->variantList($product),
+            'categories' => $this->categories($product),
+            'size_guides' => $this->sizeGuides($product),
             // Stock and catalog prices change without a product save, so the
             // backend must never dedupe a product re-sync as "unchanged".
             'updated_at' => (new \DateTime())->format('c'),
@@ -109,6 +117,7 @@ class PayloadBuilder extends Component
                     'price' => $amount === null ? '' : Craft::$app->getFormatter()->asCurrency($amount, $variant->getStore()->getCurrency()?->getCode()),
                     'on_sale' => $variant->getPromotionalPrice() !== null,
                     'in_stock' => $variant->hasStock() && $variant->getIsAvailable(),
+                    'options' => $this->options($variant),
                 ];
             } catch (\Throwable $e) {
                 // One broken variant must not drop the others
@@ -118,6 +127,148 @@ class PayloadBuilder extends Component
 
         return array_slice($variants, 0, 100);
     }
+
+    /**
+     * Names of the product's categories and tags, for exact filtering ("for
+     * women", "coats"). Entries count when the field's name says so.
+     *
+     * @return list<string>
+     */
+    private function categories(Product $product): array
+    {
+        $names = [];
+        foreach ($product->getFieldLayout()?->getCustomFields() ?? [] as $field) {
+            if (in_array($field->handle, $this->skippedFields(), true)) {
+                continue;
+            }
+            try {
+                foreach ($this->relatedTitles($field, $product->getFieldValue($field->handle)) as $title) {
+                    $names[] = mb_substr($title, 0, 120);
+                }
+            } catch (\Throwable) {
+                continue;
+            }
+        }
+
+        return array_slice(array_values(array_unique($names)), 0, 30);
+    }
+
+    /** Says "size guide" in a field, volume, folder or file name. */
+    private const SIZE_GUIDE = '~size[\s_-]?(guide|chart)|sizing[\s_-]?(guide|chart)|(guide|charte|tableau)s?[\s_-]?(des?[\s_-]?)?(taille|grandeur|pointure)|guia[\s_-]?de[\s_-]?tallas|gr(ö|oe)(ß|ss)en(tabelle|guide)~iu';
+
+    /**
+     * Pictures of the product's size guides: its own, or one kept on a
+     * related entry or category. The backend reads each picture once, and the
+     * assistant uses it only after a person confirmed what was read.
+     *
+     * @return list<string>
+     */
+    private function sizeGuides(Product $product): array
+    {
+        $urls = [];
+        foreach (array_filter([$product, $product->getDefaultVariant()]) as $element) {
+            $urls = array_merge($urls, $this->sizeGuidesOn($element));
+            foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
+                try {
+                    $value = $element->getFieldValue($field->handle);
+                    if ($field instanceof AssetsField || (! $value instanceof ElementQueryInterface && ! $value instanceof ElementCollection)) {
+                        continue;
+                    }
+                    foreach ($value instanceof ElementQueryInterface ? (clone $value)->limit(20)->all() : $value->all() as $related) {
+                        if ($related instanceof Entry || $related instanceof Category) {
+                            $urls = array_merge($urls, $this->sizeGuidesOn($related, "{$field->handle} {$field->name} {$related->title}"));
+                        }
+                    }
+                } catch (\Throwable) {
+                    continue;
+                }
+            }
+        }
+
+        return array_slice(array_values(array_unique($urls)), 0, 3);
+    }
+
+    /** @return list<string> */
+    private function sizeGuidesOn(Element $element, string $hint = ''): array
+    {
+        $urls = [];
+        foreach ($element->getFieldLayout()?->getCustomFields() ?? [] as $field) {
+            if (! $field instanceof AssetsField) {
+                continue;
+            }
+            try {
+                $value = $element->getFieldValue($field->handle);
+                foreach ($value instanceof ElementQueryInterface ? (clone $value)->kind('image')->limit(10)->all() : $value as $asset) {
+                    if (! $asset instanceof Asset || $asset->kind !== Asset::KIND_IMAGE) {
+                        continue;
+                    }
+                    $name = "{$hint} {$field->handle} {$field->name} {$asset->getVolume()->handle} {$asset->getPath()}";
+                    if (preg_match(self::SIZE_GUIDE, $name) && ($url = $asset->getUrl())) {
+                        $urls[] = UrlHelper::isFullUrl($url) ? $url : UrlHelper::siteUrl($url);
+                    }
+                }
+            } catch (\Throwable) {
+                continue;
+            }
+        }
+
+        return $urls;
+    }
+
+    /**
+     * A variant's own short fields: size, colour, material.
+     *
+     * @return array<string, string>
+     */
+    private function options(Variant $variant): array
+    {
+        $options = [];
+        foreach ($variant->getFieldLayout()?->getCustomFields() ?? [] as $field) {
+            if (count($options) === 8 || in_array($field->handle, $this->skippedFields(), true)) {
+                continue;
+            }
+            try {
+                $value = $variant->getFieldValue($field->handle);
+                $text = match (true) {
+                    $value instanceof SingleOptionFieldData => (string) ($value->value === null || $value->value === '' ? '' : $value->label),
+                    is_string($value) => trim(strip_tags($value)),
+                    is_int($value), is_float($value) => (string) $value,
+                    default => implode(', ', $this->relatedTitles($field, $value, true)),
+                };
+                if ($text !== '' && mb_strlen($text) <= 80) {
+                    $options[mb_substr((string) $field->name, 0, 60)] = $text;
+                }
+            } catch (\Throwable) {
+                continue;
+            }
+        }
+
+        return $options;
+    }
+
+    /** @return list<string> */
+    private function relatedTitles($field, $value, bool $anyEntry = false): array
+    {
+        if (! $value instanceof ElementQueryInterface && ! $value instanceof ElementCollection) {
+            return [];
+        }
+        $elements = $value instanceof ElementQueryInterface ? (clone $value)->limit(20)->all() : $value->all();
+        $named = $anyEntry || preg_match('/categor|type|genre|gender|collection|tag|colou?r|couleur|taille|size/i', $field->handle . ' ' . $field->name);
+
+        return array_values(array_filter(array_map(fn ($element) => match (true) {
+            $element instanceof Category, $element instanceof Tag => (string) $element->title,
+            $named && $element instanceof Entry && $element->getOwnerId() === null => (string) $element->title,
+            default => '',
+        }, $elements)));
+    }
+
+    /** Fields the backend said to leave out (HeartbeatJob). */
+    private function skippedFields(): array
+    {
+        return $this->skipped ??= (array) (Craft::$app->getCache()->get(HeartbeatJob::SKIP_FIELDS) ?: []);
+    }
+
+    private ?array $skipped = null;
 
     private function describeVariants(Product $product): string
     {
@@ -175,6 +326,10 @@ class PayloadBuilder extends Component
         }
 
         foreach ($fieldLayout->getCustomFields() as $field) {
+            if (in_array($field->handle, $this->skippedFields(), true)) {
+                continue;
+            }
+
             $value = $entry->getFieldValue($field->handle);
 
             if ($value === null) {
@@ -308,6 +463,10 @@ class PayloadBuilder extends Component
         }
 
         foreach ($fieldLayout->getCustomFields() as $field) {
+            if (in_array($field->handle, $this->skippedFields(), true)) {
+                continue;
+            }
+
             $value = $block->getFieldValue($field->handle);
 
             if ($value === null) {

@@ -6,6 +6,8 @@ An AI chat assistant for Craft CMS 5 and Craft Commerce 5. It answers shoppers' 
 
 - **Answers from your content.** Entries from the sections you choose (channels, structures and singles), including nested Matrix blocks, categories and tags. When the answer isn't in your content, it says so and offers to connect the shopper with your team instead of making something up.
 - **Knows your catalogue.** Commerce products with every variant's price, sale price and stock, so "a men's winter coat under $500?" gets real products, prices and links.
+- **Knows your checkout.** Shipping countries and methods, and sales with their start and end dates, come from Commerce's own settings. Planned sales, prices for customer groups and shipping prices that depend on the order are never sent.
+- **Reads your size guides** (Craft Commerce). Pictures of size charts become tables the assistant can use, after someone confirms the numbers in the Angie Chat dashboard.
 - **Stays up to date on its own.** Saves, deletes, sold-out variants, stock edits, sales and pricing rules, and scheduled entries sync through the Craft queue. No cron to set up.
 - **Speaks your shoppers' language.** Every site of a multi-site install is synced; answers follow the shopper's language and link to the matching language version. The chat window itself is available in English, French, Spanish and German, or follows the page language.
 - **Human handoff.** Shoppers can ask for a person: your team gets an email and can take over the chat from the Angie Chat dashboard or reply by email. If nobody picks it up within 10 minutes, the assistant carries on.

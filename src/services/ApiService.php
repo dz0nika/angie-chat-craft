@@ -79,6 +79,14 @@ class ApiService extends Component
     }
 
     /**
+     * Report that the store runs (HeartbeatJob); the answer carries settings.
+     */
+    public function heartbeat(array $payload): array
+    {
+        return $this->post('heartbeat', $payload);
+    }
+
+    /**
      * Check connection status with the backend.
      */
     public function checkStatus(): array

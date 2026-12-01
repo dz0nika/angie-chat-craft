@@ -20,11 +20,13 @@ use craft\web\twig\variables\CraftVariable;
 use craft\web\UrlManager;
 use craft\web\View;
 use Dz0nika\AngieChatCraft\jobs\LogJob;
+use Dz0nika\AngieChatCraft\jobs\HeartbeatJob;
 use Dz0nika\AngieChatCraft\jobs\OrderPlacedJob;
 use Dz0nika\AngieChatCraft\jobs\SyncElementJob;
 use Dz0nika\AngieChatCraft\models\Settings;
 use Dz0nika\AngieChatCraft\services\ApiService;
 use Dz0nika\AngieChatCraft\services\CartSnapshotService;
+use Dz0nika\AngieChatCraft\services\StoreFactsService;
 use Dz0nika\AngieChatCraft\services\PayloadBuilder;
 use Dz0nika\AngieChatCraft\services\UsageService;
 use Dz0nika\AngieChatCraft\services\WidgetService;
@@ -103,6 +105,7 @@ class AngieChat extends Plugin
             'widget' => WidgetService::class,
             'usage' => UsageService::class,
             'cartSnapshot' => CartSnapshotService::class,
+            'storeFacts' => StoreFactsService::class,
         ]);
 
         // Register Twig variable
@@ -132,9 +135,28 @@ class AngieChat extends Plugin
         $this->registerProductEvents();
         $this->registerWidgetInjection();
         $this->registerCommerceEvents();
+        $this->registerHeartbeat();
         // Note: abandoned cart detection is handled via the console command:
         //   php craft angie-chat/carts/check-abandoned
         // Schedule it with cron – see README for details.
+    }
+
+    /** A heartbeat job every six hours, on the back of normal traffic. */
+    private function registerHeartbeat(): void
+    {
+        if (Craft::$app->getRequest()->getIsConsoleRequest()) {
+            return;
+        }
+
+        Craft::$app->on(\yii\base\Application::EVENT_AFTER_REQUEST, function () {
+            try {
+                if (Craft::$app->getCache()->add('angie-chat:heartbeat', 1, 6 * 3600)) {
+                    Craft::$app->getQueue()->push(new HeartbeatJob());
+                }
+            } catch (\Throwable $e) {
+                Craft::warning('Angie Chat: heartbeat not queued: ' . $e->getMessage(), __METHOD__);
+            }
+        });
     }
 
     private function registerEntryEvents(): void
@@ -418,6 +440,8 @@ class AngieChat extends Plugin
 
             if ($queued > 0) {
                 Craft::info("Angie Chat: Re-syncing {$queued} products after price/schedule changes", __METHOD__);
+                // A sale just started, ended or changed: send its dates too.
+                Craft::$app->getQueue()->push(new HeartbeatJob());
             }
 
             return $queued;
@@ -675,6 +699,11 @@ class AngieChat extends Plugin
     public function getApi(): ApiService
     {
         return $this->api;
+    }
+
+    public function getStoreFacts(): StoreFactsService
+    {
+        return $this->storeFacts;
     }
 
     public function getPayload(): PayloadBuilder
